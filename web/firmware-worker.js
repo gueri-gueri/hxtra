@@ -26,7 +26,7 @@ var STOCK_MD5 = {
   "a2cd8f4ae56f49415380270ebc484bf1": "HX_Stomp",
 };
 var BUILT_MD5 = {
-  "HX_Stomp": "9d804d5e99f19b0223f2f3d866e60807",
+  "HX_Stomp": "7071fab1de642d9d966e2a96e68b7c8e",
 };
 
 // build.py's KERNEL, STEPS and E3_MAX (tests/test_web_build.py keeps them equal): the kernel
@@ -65,6 +65,7 @@ var SOURCES = [
   "tools/patch_splash.py",
   "tools/splash_emoji.py",
   "tools/splash_hxtra.py",
+  "tools/hx3k_splash.png",
   "tools/setting_ids.py",
   "tools/usb_commands.py",
   "tools/features/__init__.py",
