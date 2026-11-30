@@ -14,7 +14,7 @@ import image_store
 import patch_amp as pa
 from firmware import assert_virtual, branch_target, built, built_e0, reader, stock_entry
 
-TUNER_STOCK_LABEL_COLOUR = 'e4967eda251d7f6d17bdef193553cc98'     # tuner.s with the note names and SHARP, the stock label colour written in
+TUNER_STOCK_LABEL_COLOUR = '26851abab3dfe9fee66569f08d649c09'     # tuner.s with the note names and SHARP, the stock label colour written in
 MODS = features.load()
 IDS = setting_ids.by_name()
 ACTIVATE, LOCK, NOTES = IDS['tuner.activate'], IDS['tuner.lock'], IDS['tuner.notes']
