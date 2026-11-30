@@ -62,6 +62,9 @@ HELD, REPOST, LEDS = 10, 11, 12             # in snaps_data: the module's D dept
 COUNT, QUIET, SELECTED_POST = 0x281caa8c, 0x28d99728, 0x28d99888
 SELECTED_EV, SWITCH_EV, BEGIN_EV, COPY_EV = 0x2102, 0x24112, 0x44113, 0x44115    # select's posts: end, footswitch entry, start, copy
 LED_REFRESH = ms.LED_REFRESH
+LIST_VIEW, LIST_NODE = 0x2812b42c, NODE + 0x100        # the preset list's view; its Knob 2 camera's node, a stand-in
+LIST_CAMERA, LIST_CC_TEXTS = LIST_VIEW + 0x670, 0x28e3b658    # Knob 2's camera; stock's "CC69:000".."CC69:002", 12 bytes apart
+LIST_X, LIST_Y = 160, 120                               # a stand-in place for it: the module reads it from the widget
 
 
 def record(i):
@@ -189,6 +192,7 @@ class Manager:
         self.camera(ICON, 262, 237, 6, NODE)                             # the top view's, at its stock place
         for i in range(3):
             self.camera(LABELS + 0x24 * i, LABEL_X[i], LABEL_Y, 7, NODE + 0x40 * (i + 1))
+        self.camera(LIST_CAMERA, LIST_X, LIST_Y, 7, LIST_NODE)
         for i in range(3):
             self.m.write(record(i), bank_a(i))
         self.m.u8(MGR + CUR, 0)
@@ -518,6 +522,16 @@ class Manager:
         sym, view_at = ('snaps_paint', 0x2812aae0) if view == 'top' else ('snaps_home_paint', 0x2812a05c)
         self.m.call(self.at + self.sym[sym], FB, view_at)
         return self.events, [n for n in range(4) if self.m.read(NODE + 0x40 * n + 0x24, 1)[0]]
+
+    def list_paint(self):
+        """The preset list's paint, then the module after it, with Knob 2's camera as stock sets it for the current snapshot; what the
+        module did, and whether it marked the camera's node to draw."""
+        self.m.u32(LIST_CAMERA, CAMERAS['white'][self.cur()])
+        self.events.clear()
+        self.m.u8(LIST_NODE + 0x24, 0)
+        self.m.write(self.stack_top - 0x400, b'\xaa' * 0x400)
+        self.m.call(self.at + self.sym['snaps_list_paint'], FB, LIST_VIEW)
+        return self.events, self.m.read(LIST_NODE + 0x24, 1)[0]
 
     def obj(self, off, value=None):
         """The handler's object's byte at off, or set it."""
@@ -898,6 +912,92 @@ def test_a_save_in_bank_b_keeps_the_numbers(mgr):
     mgr.call('snaps_saved', STREAM, HEADER)
     assert mgr.paint() == (top('4') + [('redraw', 0, 1)], [0])
     assert mgr.paint() == (top('4'), [])
+
+
+def list_camera(digit):
+    """What the preset list's paint does in bank B: the number over Knob 2's camera (anchor 7: x the centre, y the top)."""
+    return ['widget lock', *camera(LIST_X - 26, LIST_Y - 35, digit), 'widget unlock']
+
+
+def test_bank_a_leaves_the_preset_lists_snapshot_alone(mgr):
+    assert mgr.list_paint() == ([], 0)
+    mgr.press(1)
+    assert mgr.list_paint() == ([], 0)
+
+
+@pytest.mark.parametrize('k', [0, 1, 2])
+def test_bank_b_numbers_the_preset_lists_snapshot(mgr, k):
+    """The preset list's Knob 2 shows the live bank's snapshot: its camera gets 4..6 as the top icon does."""
+    mgr.press(0)
+    if k:
+        mgr.press(k)
+    assert mgr.list_paint() == (list_camera(str(k + 4)), 0)
+
+
+@pytest.mark.parametrize('leave', ['flip', 'load'])
+def test_leaving_bank_b_draws_the_preset_lists_camera_again(mgr, leave):
+    mgr.press(0)
+    if leave == 'flip':
+        mgr.press(0)
+    else:
+        mgr.call('snaps_loaded', MGR, 0, 0, 0)
+    assert mgr.list_paint() == (['widget lock', 'widget unlock', ('redraw', 0, 1)], 1), 'its node marked, and a paint to draw it'
+    assert mgr.list_paint() == ([], 0), 'once'
+    assert mgr.paint()[1] == [0] and mgr.paint('home')[1] == [1, 2, 3], 'the top icon and the labels still get theirs'
+
+
+def test_the_preset_lists_camera_hidden_by_its_action_panel_gets_no_number(mgr):
+    mgr.press(0)
+    mgr.m.u8(LIST_CAMERA + 0x1d, 0)
+    assert mgr.list_paint() == (['widget lock', 'widget unlock'], 0)
+
+
+def list_cc(mgr, k):
+    """The preset list's knob update setting Knob 2's text for snapshot k of the live bank: the text the widget gets."""
+    got = []
+    mgr.m.stub(ms.TEXT_SET, lambda m: got.append((m.reg('r0'), m.read(m.reg('r1'), 12).split(b'\0')[0], m.reg('r2'))))
+    mgr.call('snaps_list_cc', LIST_VIEW + 0x900, LIST_CC_TEXTS + 12 * k, 8)
+    (widget, text, length), = got
+    assert (widget, length) == (LIST_VIEW + 0x900, 8)
+    return text
+
+
+@pytest.mark.parametrize('k', [0, 1, 2])
+def test_the_preset_lists_cc_69_value_is_the_live_banks(mgr, k):
+    """CC 69's 3..5 select snapshots 4..6 (snaps_value), so in bank B Knob 2 shows those; bank A's are stock's, as stock passes them."""
+    for i in range(3):
+        mgr.m.write(LIST_CC_TEXTS + 12 * i, f'CC69:00{i}'.encode() + bytes(4))
+    assert list_cc(mgr, k) == f'CC69:00{k}'.encode()
+    mgr.press(0)
+    assert list_cc(mgr, k) == f'CC69:00{k + 3}'.encode()
+    mgr.press(0)
+    assert list_cc(mgr, k) == f'CC69:00{k}'.encode()
+
+
+@pytest.mark.parametrize('k', [0, 1, 2])
+def test_clear_snapshot_name_gives_bank_b_its_own_default(mgr, k):
+    """Clear Snapshot Name writes "SNAPSHOT " and k + 1 into the live record; in bank B that is snapshot k + 4's."""
+    got = []
+    mgr.m.stub(ms.NUMBER_TEXT, lambda m: got.append((m.reg('r0'), m.reg('r1'))))
+    mgr.call('snaps_clear_number', k + 1, 0x28600800)
+    mgr.press(0)
+    mgr.call('snaps_clear_number', k + 1, 0x28600800)
+    assert got == [(k + 1, 0x28600800), (k + 4, 0x28600800)]
+
+
+def test_a_rename_in_bank_b_stays_with_its_snapshot(mgr):
+    """The preset list's rename writes the live record of the current snapshot (0x28de3888 on the manager): in bank B that is
+    snapshot 4..6's, which travels with bank B across flips, and bank A's names stay."""
+    mgr.press(0)
+    mgr.press(1)
+    rec = bytearray(mgr.rec(1))
+    rec[RENAMED] = 1
+    rec[NAME:NAME + 11] = b'CHORUS\0\0\0\0\0'
+    mgr.m.write(record(1), rec)
+    mgr.press(1)
+    assert [mgr.rec(i) for i in range(3)] == [bank_a(i) for i in range(3)]
+    mgr.press(1)
+    assert mgr.name(1) == b'CHORUS' and mgr.rec(1)[RENAMED] == 1
 
 
 def entries(rec, at, size, keys):
@@ -2763,6 +2863,89 @@ def test_build_draws_the_numbers_after_the_top_and_home_paints(m4emu):
         stub &= ~1
         at = stub + len(pm.chain_cave(stub, stub, [], [stub])) - 12
         assert branch_target(at, read(at, 4)) == module + sym[handler]
+
+
+@pytest.mark.firmware
+def test_build_hooks_the_preset_lists_paint_text_and_clear_snapshot_name(m4emu):
+    code, sym = m4emu.assemble('src/m4/more_snapshots.s', MODS, IDS)
+    read, _ = built({'HX_MORE_SNAPSHOTS': '1'})
+    module = module_of(read, sym)
+    stub = struct.unpack('<I', read(ms.LIST_PAINT_LIT, 4))[0]
+    assert stub & 1 and stub != ms.LIST_PAINT
+    assert chain_handlers(read, stub & ~1, 0, 1) == ([], [module + sym['snaps_list_paint']])
+    for site, handler in ((ms.LIST_CC_CALL, 'snaps_list_cc'), (ms.CLEAR_NUMBER_CALL, 'snaps_clear_number')):
+        assert branch_target(site, read(site, 4)) == module + sym[handler]
+
+
+LIST_UPDATE, LIST_UPDATE_END = 0x28dcfa3c, 0x28dcfc30       # the list's knob update (view), and its literals
+LIST_STRINGS, LIST_STRINGS_END = 0x28e3a000, 0x28e3c000     # its tables and texts
+LIST_MODE_GET, SET_IMAGE, SET_VISIBLE, STRLEN, TEXT_VISIBLE = 0x28d96104, 0x28e24c18, 0x28e24a98, 0x28daad1c, 0x28e24bc8
+MODE = 0x28600900                                           # the byte LIST_MODE_GET points at: 0 the list, 1 ACTION's panel
+
+
+def cstr(m, at):
+    return m.read(at, 64).split(b'\0')[0]
+
+
+def live(mgr, bank_b, k):
+    """Snapshot k of bank A, or of bank B, live."""
+    if bank_b:
+        mgr.press(0)
+    if k:
+        mgr.press(k)
+
+
+@pytest.mark.firmware
+@pytest.mark.parametrize('bank_b', [False, True], ids=['bank A', 'bank B'])
+@pytest.mark.parametrize('k', [0, 1, 2])
+def test_the_built_preset_list_shows_the_live_banks_snapshot_on_knob_2(m4emu, bank_b, k):
+    """The built list's knob update, as it runs on opening and after a Knob 2 turn: the camera is stock's for the index (the paint
+    numbers it in bank B) and the CC 69 value is the live bank's, 3..5 in bank B."""
+    code, sym = m4emu.assemble('src/m4/more_snapshots.s', MODS, IDS)
+    read, _ = built({'HX_MORE_SNAPSHOTS': '1'})
+    mgr = Manager(m4emu, module_of(read, sym))
+    mgr.m.load(LIST_UPDATE, read(LIST_UPDATE, LIST_UPDATE_END - LIST_UPDATE))
+    mgr.m.write(LIST_STRINGS, read(LIST_STRINGS, LIST_STRINGS_END - LIST_STRINGS))
+    images, texts = {}, {}
+    mgr.m.stub(LIST_MODE_GET, lambda m: m.reg('r0', MODE))
+    mgr.m.stub(ms.MANAGER_GET, lambda m: m.reg('r0', MGR))
+    mgr.m.stub(SET_IMAGE, lambda m: images.__setitem__(m.reg('r0'), m.reg('r1')))
+    mgr.m.stub(ms.TEXT_SET, lambda m: texts.__setitem__(m.reg('r0'), m.read(m.reg('r1'), m.reg('r2'))))
+    mgr.m.stub(STRLEN, lambda m: m.reg('r0', len(cstr(m, m.reg('r0')))))
+    for fn in (SET_VISIBLE, TEXT_VISIBLE):
+        mgr.m.stub(fn)
+    live(mgr, bank_b, k)
+    mgr.m.call(LIST_UPDATE, LIST_VIEW)
+    assert images[LIST_CAMERA] == CAMERAS['white'][k]
+    assert texts[LIST_VIEW + 0x900] == f'CC69:00{k + 3 * bank_b}'.encode()
+
+
+CLEAR_NAME, CLEAR_NAME_END = 0x28de38c8, 0x28de3924         # Clear Snapshot Name (manager, k), and its literals
+STRCPY, STRCAT, NAME_POST, SNAPSHOT_TEXT = 0x28daad94, 0x28daade8, 0x28d99820, 0x28e3c5a8
+
+
+@pytest.mark.firmware
+@pytest.mark.parametrize('bank_b', [False, True], ids=['bank A', 'bank B'])
+@pytest.mark.parametrize('k', [0, 1, 2])
+def test_the_built_clear_snapshot_name_gives_the_live_banks_default(m4emu, bank_b, k):
+    """The built Clear Snapshot Name on a renamed snapshot k of the live bank: SNAPSHOT k + 1 in bank A, k + 4 in bank B, as bank B's
+    records start (snaps_names), and no longer renamed."""
+    code, sym = m4emu.assemble('src/m4/more_snapshots.s', MODS, IDS)
+    read, _ = built({'HX_MORE_SNAPSHOTS': '1'})
+    mgr = Manager(m4emu, module_of(read, sym))
+    mgr.m.load(CLEAR_NAME, read(CLEAR_NAME, CLEAR_NAME_END - CLEAR_NAME))
+    mgr.m.write(SNAPSHOT_TEXT, read(SNAPSHOT_TEXT, 16))
+    mgr.m.stub(ms.NUMBER_TEXT, lambda m: m.write(m.reg('r1'), b'%d\0' % m.reg('r0')))
+    mgr.m.stub(STRCPY, lambda m: m.write(m.reg('r0'), cstr(m, m.reg('r1')) + b'\0'))
+    mgr.m.stub(STRCAT, lambda m: m.write(m.reg('r0') + len(cstr(m, m.reg('r0'))), cstr(m, m.reg('r1')) + b'\0'))
+    mgr.m.stub(NAME_POST)
+    live(mgr, bank_b, k)
+    rec = bytearray(mgr.rec(k))
+    rec[RENAMED] = 1
+    rec[NAME:NAME + 11] = b'CHORUS'.ljust(11, b'\0')
+    mgr.m.write(record(k), rec)
+    mgr.m.call(CLEAR_NAME, MGR, k)
+    assert mgr.name(k) == f'SNAPSHOT {k + 1 + 3 * bank_b}'.encode() and not mgr.rec(k)[RENAMED]
 
 
 def stock_images():

@@ -60,7 +60,7 @@ From a script: `Input(ctl).press('view+action')`, or `u.press('view+action')` in
 
 ## Play view (Home), by footswitch mode
 
-PAGE◀ and PAGE▶ on Home step the footswitch mode through Stomp, Scroll, Preset and Snapshot (setting 21); PAGE◀ from Stomp is Snapshot [verified on unit]. Upper Knob turn selects a preset; its press opens the **preset list** (Knob 1 turn reorders the preset, Knob 2 turn picks snapshot 1..3; ACTION on a snapshot, then Knob 2, renames it, PAGE▶ there sets its LED colour with Knob 3).
+PAGE◀ and PAGE▶ on Home step the footswitch mode through Stomp, Scroll, Preset and Snapshot (setting 21); PAGE◀ from Stomp is Snapshot [verified on unit]. Upper Knob turn selects a preset; its press opens the **preset list** (Knob 1 turn reorders the preset, Knob 2 turn picks snapshot 1..3 of the live bank (4..6 with More Snapshots' bank B live); ACTION on a snapshot, then Knob 2, renames it, PAGE▶ there sets its LED colour with Knob 3).
 
 | mode | shortcut | what it does | status |
 |---|---|---|---|
