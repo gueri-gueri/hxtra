@@ -656,6 +656,11 @@ def step_to(u, knob, want, way, steps=16):
     raise Fail(f'knob {knob} did not reach {want!r}; it reads {own_value(u, knob)!r}')
 
 
+def other_rings(u, tap):
+    """The rings now but TAP's (its index, or None), which blinks with the tempo whatever its colour."""
+    return [r for k, r in enumerate(u.leds()) if k != tap]
+
+
 def until_home(u, timeout=3.0):
     end = time.monotonic() + timeout
     while not u.at_home():
@@ -671,7 +676,8 @@ def t_global_eq(u):
     holds = [v.decode() for v in long_press.VALUES]
     u.home()
     tap = u.find(TAP, TAP_LABELS)               # a hold of TAP opens the tuner, so the case holds another footswitch
-    fs = next(f'fs{k}' for k in (1, 2, 3) if not tap or k != int(tap.cx // (hm.W / 3)) + 1)
+    tap = int(tap.cx // (hm.W / 3)) if tap else None
+    fs = next(f'fs{k}' for k in (1, 2, 3) if k - 1 != tap)
     u.global_settings('Footswitches')
     knob = label_knob(u, f'FS{fs[2]} Hold')
     hold_was = u.dial(knob, 'FS6', holds)
@@ -681,13 +687,13 @@ def t_global_eq(u):
         step_to(u, fn, 'GlobalEQ', 1)
         for leave in ('fs1', 'fs2', 'fs3'):
             u.home()
-            rings = u.leds()
+            rings = other_rings(u, tap)
             foot_hold(u, fs)
             u.see('global eq', what=f'Global EQ after a hold of {fs}')
             u.press(leave, settle=0.6)
             until_home(u)
-            if u.leds() != rings:
-                raise Fail(f'leaving Global EQ with {leave} changed the rings: {rings} -> {u.leds()}')
+            if other_rings(u, tap) != rings:
+                raise Fail(f'leaving Global EQ with {leave} changed the rings: {rings} -> {other_rings(u, tap)}')
         u.press('view', settle=0.6)
         i = u.input
         for _ in range(8):                      # the stock prompt is only for a block a footswitch can take: not Input or Output

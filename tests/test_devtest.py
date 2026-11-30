@@ -464,3 +464,10 @@ def test_the_dsp_total_is_also_read_dark_on_light(monkeypatch):
     dt.t_dsp_meter(u)
     img, scale = drawn[2]
     assert u.ocr.asked[2].endswith('zoom.png') and scale == 2 and img.min() == 255, 'the black screen drawn white'
+
+
+def test_global_eq_compares_every_ring_but_the_tap_rings_tempo_blink():
+    u = unit(HOME)
+    u.leds = lambda: [(0xcf006b, 0), (0xcf006b, 0), (0x0300ff, 1)]
+    assert dt.other_rings(u, 2) == [(0xcf006b, 0), (0xcf006b, 0)]
+    assert dt.other_rings(u, None) == u.leds()
