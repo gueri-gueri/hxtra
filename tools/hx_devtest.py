@@ -59,10 +59,10 @@ def norm(text):
 
 
 class Line:
-    """A line of text on the screen: its box in screen pixels (x, y, w, h) from the top left."""
+    """A line of text on the screen: its box in screen pixels (x, y, w, h) from the top left, and its words as Lines."""
 
-    def __init__(self, text, box):
-        self.text, self.box = text, box
+    def __init__(self, text, box, words=()):
+        self.text, self.box, self.words = text, box, list(words)
         self.x, self.y, self.w, self.h = box
 
     @property
@@ -75,8 +75,26 @@ class Line:
 
 def lines_of(found):
     """Lines from ocr_mac's reply, in screen pixels."""
-    return [Line(x['text'], (x['box'][0] * hm.W, x['box'][1] * hm.H, x['box'][2] * hm.W, x['box'][3] * hm.H))
-            for x in found['lines']]
+    def px(b):
+        return b[0] * hm.W, b[1] * hm.H, b[2] * hm.W, b[3] * hm.H
+    return [Line(x['text'], px(x['box']), [Line(w['text'], px(w['box'])) for w in x.get('words', ())]) for x in found['lines']]
+
+
+def columns(lines):
+    """lines split at the knobs' three columns by their words' own boxes: Vision may read neighbouring knobs' values or labels as
+    one line (Stomp 9 Stomp 10), whose centre is under the wrong knob."""
+    out = []
+    for ln in lines:
+        by = {}
+        for w in ln.words or [ln]:
+            by.setdefault(knob_under(w.cx), []).append(w)
+        if len(by) == 1:
+            out.append(ln)
+            continue
+        for ws in by.values():
+            x, y = min(w.x for w in ws), min(w.y for w in ws)
+            out.append(Line(' '.join(w.text for w in ws), (x, y, max(w.x + w.w for w in ws) - x, max(w.y + w.h for w in ws) - y), ws))
+    return out
 
 
 class Unit:
@@ -111,11 +129,14 @@ class Unit:
         self.ocr.stdin.flush()
         return lines_of(json.loads(self.ocr.stdout.readline()))
 
-    def zoom(self, region, scale=6, pad=12):
-        """The text in region (x, y, w, h), read enlarged on a black margin: Vision misses a lone character at the screen's size."""
+    def zoom(self, region, scale=6, pad=12, invert=False):
+        """The text in region (x, y, w, h), read enlarged on a black margin, or dark on light with invert: Vision misses a lone
+        character at the screen's size."""
         x, y, w, h = region
         img = np.zeros((h + 2 * pad, w + 2 * pad, 3), np.uint8)
         img[pad:pad + h, pad:pad + w] = self.frame()[y:y + h, x:x + w]
+        if invert:
+            img = 255 - img
         path = os.path.join(OUT, 'zoom.png')
         with open(path, 'wb') as f:
             f.write(hm.png(img, scale))
@@ -231,17 +252,17 @@ class Unit:
         """The value shown above knob 1..3's label, as text."""
         x0 = (knob - 1) * hm.W // 3
         lines = self.read()
-        vals = [ln for ln in lines if x0 <= ln.cx < x0 + hm.W / 3 and 150 <= ln.y + ln.h / 2 <= 185]
+        vals = [ln for ln in columns(lines) if x0 <= ln.cx < x0 + hm.W / 3 and 150 <= ln.y + ln.h / 2 <= 185]
         text = vals[0].text if vals else self.zoom((x0, 150, hm.W // 3, 36))
         if not text:
             raise Fail(f'no value above knob {knob}; the screen shows {lines}')
         return text
 
-    def dial(self, knob, want, values, steps=40):
+    def dial(self, knob, want, values, steps=None):
         """Turns knob 1..3 a click at a time until its value reads want, values being the setting's values in order; returns the
         value it had."""
         before = self.value(knob)
-        for _ in range(steps):
+        for _ in range(steps or 4 * len(values) + 4):      # a value may take 4 knob counts (Tap LED Color does)
             now = self.value(knob)
             if norm(now) == norm(want):
                 return before
@@ -477,9 +498,9 @@ def t_breathing_line(u):
 
 
 def meter_total(text):
-    """The n of the DSP total's n/75 in text as Vision reads the small font (Ч5/'75 for 45/75), or None: Cyrillic lookalikes as
-    digits, stray marks dropped, and n no more than 75."""
-    m = re.search(r'(\d{1,2})/75(?!\d)', re.sub(r'[\s\'`‘’".,:;]', '', text.translate(DIGITS)))
+    """The n of the DSP total's n/75 in text as Vision reads the small font (Ч5/'75 for 45/75, 0,'75 for 0/75), or None: Cyrillic
+    lookalikes as digits, stray marks dropped, the slash read as a comma or a bar, and n no more than 75."""
+    m = re.search(r'(\d{1,2})[/,|\\]75(?!\d)', re.sub(r'[\s\'`‘’".:;]', '', text.translate(DIGITS)))
     return int(m.group(1)) if m and int(m.group(1)) <= 75 else None
 
 
@@ -490,6 +511,9 @@ def t_dsp_meter(u):
     try:
         for _ in range(3):
             texts = [ln.text for ln in u.read()]        # Vision reads it on the title's line
+            for scale in (2, 3):                        # dark on light: Vision reads 22/75 in the small font as zer15
+                if not any(meter_total(t) is not None for t in texts):
+                    texts.append(u.zoom(METER, scale, invert=True))
             if not any(meter_total(t) is not None for t in texts):
                 texts.append(u.zoom(METER))
             if any(meter_total(t) is not None for t in texts):
@@ -579,7 +603,7 @@ def label_knob(u, label, steps=6):
     want = label if isinstance(label, re.Pattern) else re.compile(re.escape(norm(label)) + '$')
     for direction in ('page_right', 'page_left'):
         for _ in range(steps):
-            ln = u.find(want, (0, 186, 320, 54))
+            ln = u.find(want, (0, 186, 320, 54), columns(u.read()))
             if ln:
                 return int(knob_under(ln.cx)[4])
             u.press(direction)
@@ -601,9 +625,12 @@ def steady_tap(u):
     except Fail:
         knob = None
     colours = tap_colours()
-    was = u.dial(knob, 'Red', colours) if knob and norm(u.value(knob)) in ('rainbow', 'random') else None
-    u.home()
+    was = u.value(knob) if knob else None
+    was = was if was and norm(was) in ('rainbow', 'random') else None
     try:
+        if was:
+            u.dial(knob, 'Red', colours)
+        u.home()
         yield
     finally:
         if was:
@@ -638,6 +665,11 @@ def step_to(u, knob, want, way, steps=16):
     raise Fail(f'knob {knob} did not reach {want!r}; it reads {own_value(u, knob)!r}')
 
 
+def other_rings(u, tap):
+    """The rings now but TAP's (its index, or None), which blinks with the tempo whatever its colour."""
+    return [r for k, r in enumerate(u.leds()) if k != tap]
+
+
 def until_home(u, timeout=3.0):
     end = time.monotonic() + timeout
     while not u.at_home():
@@ -653,7 +685,8 @@ def t_global_eq(u):
     holds = [v.decode() for v in long_press.VALUES]
     u.home()
     tap = u.find(TAP, TAP_LABELS)               # a hold of TAP opens the tuner, so the case holds another footswitch
-    fs = next(f'fs{k}' for k in (1, 2, 3) if not tap or k != int(tap.cx // (hm.W / 3)) + 1)
+    tap = int(tap.cx // (hm.W / 3)) if tap else None
+    fs = next(f'fs{k}' for k in (1, 2, 3) if k - 1 != tap)
     u.global_settings('Footswitches')
     knob = label_knob(u, f'FS{fs[2]} Hold')
     hold_was = u.dial(knob, 'FS6', holds)
@@ -663,13 +696,13 @@ def t_global_eq(u):
         step_to(u, fn, 'GlobalEQ', 1)
         for leave in ('fs1', 'fs2', 'fs3'):
             u.home()
-            rings = u.leds()
+            rings = other_rings(u, tap)
             foot_hold(u, fs)
             u.see('global eq', what=f'Global EQ after a hold of {fs}')
             u.press(leave, settle=0.6)
             until_home(u)
-            if u.leds() != rings:
-                raise Fail(f'leaving Global EQ with {leave} changed the rings: {rings} -> {u.leds()}')
+            if other_rings(u, tap) != rings:
+                raise Fail(f'leaving Global EQ with {leave} changed the rings: {rings} -> {other_rings(u, tap)}')
         u.press('view', settle=0.6)
         i = u.input
         for _ in range(8):                      # the stock prompt is only for a block a footswitch can take: not Input or Output
