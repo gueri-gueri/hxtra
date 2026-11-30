@@ -59,10 +59,10 @@ def norm(text):
 
 
 class Line:
-    """A line of text on the screen: its box in screen pixels (x, y, w, h) from the top left."""
+    """A line of text on the screen: its box in screen pixels (x, y, w, h) from the top left, and its words as Lines."""
 
-    def __init__(self, text, box):
-        self.text, self.box = text, box
+    def __init__(self, text, box, words=()):
+        self.text, self.box, self.words = text, box, list(words)
         self.x, self.y, self.w, self.h = box
 
     @property
@@ -75,8 +75,26 @@ class Line:
 
 def lines_of(found):
     """Lines from ocr_mac's reply, in screen pixels."""
-    return [Line(x['text'], (x['box'][0] * hm.W, x['box'][1] * hm.H, x['box'][2] * hm.W, x['box'][3] * hm.H))
-            for x in found['lines']]
+    def px(b):
+        return b[0] * hm.W, b[1] * hm.H, b[2] * hm.W, b[3] * hm.H
+    return [Line(x['text'], px(x['box']), [Line(w['text'], px(w['box'])) for w in x.get('words', ())]) for x in found['lines']]
+
+
+def columns(lines):
+    """lines split at the knobs' three columns by their words' own boxes: Vision may read neighbouring knobs' values or labels as
+    one line (Stomp 9 Stomp 10), whose centre is under the wrong knob."""
+    out = []
+    for ln in lines:
+        by = {}
+        for w in ln.words or [ln]:
+            by.setdefault(knob_under(w.cx), []).append(w)
+        if len(by) == 1:
+            out.append(ln)
+            continue
+        for ws in by.values():
+            x, y = min(w.x for w in ws), min(w.y for w in ws)
+            out.append(Line(' '.join(w.text for w in ws), (x, y, max(w.x + w.w for w in ws) - x, max(w.y + w.h for w in ws) - y), ws))
+    return out
 
 
 class Unit:
@@ -231,7 +249,7 @@ class Unit:
         """The value shown above knob 1..3's label, as text."""
         x0 = (knob - 1) * hm.W // 3
         lines = self.read()
-        vals = [ln for ln in lines if x0 <= ln.cx < x0 + hm.W / 3 and 150 <= ln.y + ln.h / 2 <= 185]
+        vals = [ln for ln in columns(lines) if x0 <= ln.cx < x0 + hm.W / 3 and 150 <= ln.y + ln.h / 2 <= 185]
         text = vals[0].text if vals else self.zoom((x0, 150, hm.W // 3, 36))
         if not text:
             raise Fail(f'no value above knob {knob}; the screen shows {lines}')
@@ -477,9 +495,9 @@ def t_breathing_line(u):
 
 
 def meter_total(text):
-    """The n of the DSP total's n/75 in text as Vision reads the small font (Ч5/'75 for 45/75), or None: Cyrillic lookalikes as
-    digits, stray marks dropped, and n no more than 75."""
-    m = re.search(r'(\d{1,2})/75(?!\d)', re.sub(r'[\s\'`‘’".,:;]', '', text.translate(DIGITS)))
+    """The n of the DSP total's n/75 in text as Vision reads the small font (Ч5/'75 for 45/75, 0,'75 for 0/75), or None: Cyrillic
+    lookalikes as digits, stray marks dropped, the slash read as a comma or a bar, and n no more than 75."""
+    m = re.search(r'(\d{1,2})[/,|\\]75(?!\d)', re.sub(r'[\s\'`‘’".:;]', '', text.translate(DIGITS)))
     return int(m.group(1)) if m and int(m.group(1)) <= 75 else None
 
 
@@ -570,7 +588,7 @@ def label_knob(u, label, steps=6):
     want = label if isinstance(label, re.Pattern) else re.compile(re.escape(norm(label)) + '$')
     for direction in ('page_right', 'page_left'):
         for _ in range(steps):
-            ln = u.find(want, (0, 186, 320, 54))
+            ln = u.find(want, (0, 186, 320, 54), columns(u.read()))
             if ln:
                 return int(knob_under(ln.cx)[4])
             u.press(direction)
