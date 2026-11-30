@@ -104,13 +104,13 @@ def h(m4emu):
 
 
 def test_the_settings():
-    """Stop>Ply (Press, 0, is stock; Release the default) and DblPress (Release first: the fix is on by default), side by side in
-    container 115."""
+    """Stop>Ply (Press, 0, stock and the default; Release) and DblPress (Release; Stock, the default), side by side in container
+    115: both default to the stock behaviour."""
     stop_play, dbl_press = looper.SETTINGS
     assert (stop_play.key, stop_play.label, stop_play.values, stop_play.default) == \
-        ('stop_play', b'Stop>Ply\nLooper', (b'Press', b'Release'), RELEASE_PLAYS)
+        ('stop_play', b'Stop>Ply\nLooper', (b'Press', b'Release'), PRESS_PLAYS)
     assert (dbl_press.key, dbl_press.label, dbl_press.values, dbl_press.default) == \
-        ('dbl_press', b'DblPress\nLooper', (b'Release', b'Stock'), DBL_RELEASE)
+        ('dbl_press', b'DblPress\nLooper', (b'Release', b'Stock'), DBL_STOCK)
     for s in looper.SETTINGS:
         head, _, tail = s.label.partition(b'\n')
         assert len(head) <= 8 and len(tail) <= 9
@@ -223,21 +223,21 @@ def test_press_is_stock(m4emu):
 
 
 @pytest.mark.parametrize('value', [None, 2, 3])
-def test_unset_and_out_of_range_values_read_the_default_release(m4emu, value):
+def test_unset_and_out_of_range_values_read_the_default_press(m4emu, value):
     h = Handler(m4emu, value)
     (switch, got, then), plays = h.event(PRESS)
-    assert (switch, got, plays, then[WINDOW]) == (FS1, TAIL, [], 20)
+    assert (switch, got, plays, then[WINDOW]) == (FS1, PRESS, [], 0)
     (_, got, _), plays = h.event(RELEASE)
-    assert (got, plays) == (RELEASE, [L])
+    assert (got, plays) == (RELEASE, [])
 
 
 def window(looper_object):
     return struct.unpack_from('<I', looper_object, WINDOW)[0]
 
 
-@pytest.mark.parametrize('value', [DBL_RELEASE, None, 2, 3])
+@pytest.mark.parametrize('value', [DBL_RELEASE])
 def test_dbl_press_release_opens_the_window_for_the_overdubs_21_ticks_only_at_a_release_with_the_loop_playing(m4emu, value):
-    """Release (also unset or out of range, as its default): the release of any press but the one that stopped (SECOND) goes to the
+    """Release: the release of any press but the one that stopped (SECOND) goes to the
     stock with the window at the deferred overdub's 21 ticks while the loop plays; the stock release then arms the overdub or not.
     In every other state it goes to the stock unchanged, without reading the setting."""
     h = Handler(m4emu, PRESS_PLAYS, value)
@@ -249,6 +249,18 @@ def test_dbl_press_release_opens_the_window_for_the_overdubs_21_ticks_only_at_a_
             struct.pack_into('<I', before, WINDOW, OVERDUB_TICKS)
         reads = [DBL_PRESS] if st['state'] == PLAYING else []
         assert (switch, got, then, plays, h.reads()) == (FS1_CODE, RELEASE, bytes(before), [], reads), st
+
+
+@pytest.mark.parametrize('value', [None, 2, 3])
+def test_unset_and_out_of_range_dbl_press_values_read_the_default_stock(m4emu, value):
+    """The setting is read at a release with the loop playing, and as Stock leaves the window to the stock code."""
+    h = Handler(m4emu, PRESS_PLAYS, value)
+    for st in STATES:
+        setup(h.m, **st)
+        before = h.m.read(L, SIZE)
+        (switch, got, then), plays = h.event(RELEASE)
+        reads = [DBL_PRESS] if st['state'] == PLAYING else []
+        assert (switch, got, then, plays, h.reads()) == (FS1_CODE, RELEASE, before, [], reads), st
 
 
 def test_dbl_press_leaves_the_release_of_the_press_that_stopped_to_the_stock(m4emu):
@@ -530,9 +542,9 @@ def test_press_with_dbl_press_stock_is_stock(machines, steps):
 
 @pytest.mark.firmware
 @pytest.mark.parametrize('steps', SEQUENCES)
-def test_an_unset_container_reads_the_defaults_release_and_release(m4emu, steps):
+def test_an_unset_container_reads_the_defaults_press_and_stock(m4emu, steps):
     e0 = _built(('HX_LOOPER',))
-    unset, defaults = Machine(m4emu, e0), Machine(m4emu, e0, (RELEASE_PLAYS, DBL_RELEASE))
+    unset, defaults = Machine(m4emu, e0), Machine(m4emu, e0, (PRESS_PLAYS, DBL_STOCK))
     for obj in OBJECTS:
         unset.reset(**obj)
         defaults.reset(**obj)
