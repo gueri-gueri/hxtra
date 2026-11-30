@@ -419,3 +419,48 @@ def test_a_rainbow_tap_ring_read_from_a_joined_line_is_held_on_red():
     with dt.steady_tap(u):
         pass
     assert dialled == [(2, 'Red'), (2, 'Rainbow')], 'global_eq compares the rings with the TAP ring steady'
+
+
+class Counts(Dial):
+    """A setting whose value steps every 4 knob counts, as Tap LED Color's does."""
+
+    def __init__(self, values, at):
+        super().__init__(values, at * 4)
+
+    def value(self, knob):
+        return self.values[self.at // 4]
+
+    def turn(self, name, clicks, settle=0):
+        self.turns.append(clicks)
+        self.at = max(0, min(4 * len(self.values) - 1, self.at + clicks))
+
+
+def test_dial_goes_the_whole_way_at_4_counts_a_value():
+    d = Counts(dt.tap_colours(), 0)
+    assert d.dial(2, 'Rainbow', d.values) == 'Red' and len(d.turns) == 40
+
+
+def test_a_tap_ring_held_on_red_is_put_back_when_the_dial_fails():
+    u = Displays('Rainbow')
+    dial = u.dial
+
+    def fails(knob, want, values):
+        if want == 'Red':
+            u.at = 0
+            raise dt.Fail('knob 2 did not reach Red')
+        return dial(knob, want, values)
+    u.dial = fails
+    with pytest.raises(dt.Fail, match='did not reach'):
+        with dt.steady_tap(u):
+            pass
+    assert u.values[u.at] == 'Rainbow'
+
+
+def test_the_dsp_total_is_also_read_dark_on_light(monkeypatch):
+    drawn = []
+    png = hm.png
+    monkeypatch.setattr(hm, 'png', lambda img, scale=1: drawn.append((img, scale)) or png(img, scale))
+    u = unit(HOME, EDIT_NO_TOTAL, [('22/75', 12, 12, 40, 14)], HOME)
+    dt.t_dsp_meter(u)
+    img, scale = drawn[2]
+    assert u.ocr.asked[2].endswith('zoom.png') and scale == 2 and img.min() == 255, 'the black screen drawn white'

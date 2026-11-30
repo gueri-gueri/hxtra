@@ -129,11 +129,14 @@ class Unit:
         self.ocr.stdin.flush()
         return lines_of(json.loads(self.ocr.stdout.readline()))
 
-    def zoom(self, region, scale=6, pad=12):
-        """The text in region (x, y, w, h), read enlarged on a black margin: Vision misses a lone character at the screen's size."""
+    def zoom(self, region, scale=6, pad=12, invert=False):
+        """The text in region (x, y, w, h), read enlarged on a black margin, or dark on light with invert: Vision misses a lone
+        character at the screen's size."""
         x, y, w, h = region
         img = np.zeros((h + 2 * pad, w + 2 * pad, 3), np.uint8)
         img[pad:pad + h, pad:pad + w] = self.frame()[y:y + h, x:x + w]
+        if invert:
+            img = 255 - img
         path = os.path.join(OUT, 'zoom.png')
         with open(path, 'wb') as f:
             f.write(hm.png(img, scale))
@@ -255,11 +258,11 @@ class Unit:
             raise Fail(f'no value above knob {knob}; the screen shows {lines}')
         return text
 
-    def dial(self, knob, want, values, steps=40):
+    def dial(self, knob, want, values, steps=None):
         """Turns knob 1..3 a click at a time until its value reads want, values being the setting's values in order; returns the
         value it had."""
         before = self.value(knob)
-        for _ in range(steps):
+        for _ in range(steps or 4 * len(values) + 4):      # a value may take 4 knob counts (Tap LED Color does)
             now = self.value(knob)
             if norm(now) == norm(want):
                 return before
@@ -508,6 +511,9 @@ def t_dsp_meter(u):
     try:
         for _ in range(3):
             texts = [ln.text for ln in u.read()]        # Vision reads it on the title's line
+            for scale in (2, 3):                        # dark on light: Vision reads 22/75 in the small font as zer15
+                if not any(meter_total(t) is not None for t in texts):
+                    texts.append(u.zoom(METER, scale, invert=True))
             if not any(meter_total(t) is not None for t in texts):
                 texts.append(u.zoom(METER))
             if any(meter_total(t) is not None for t in texts):
@@ -610,9 +616,12 @@ def steady_tap(u):
     except Fail:
         knob = None
     colours = tap_colours()
-    was = u.dial(knob, 'Red', colours) if knob and norm(u.value(knob)) in ('rainbow', 'random') else None
-    u.home()
+    was = u.value(knob) if knob else None
+    was = was if was and norm(was) in ('rainbow', 'random') else None
     try:
+        if was:
+            u.dial(knob, 'Red', colours)
+        u.home()
         yield
     finally:
         if was:
